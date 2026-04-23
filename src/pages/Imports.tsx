@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { FileUp, FileText, RefreshCw, CheckCircle2 } from 'lucide-react'
 import { toast } from 'sonner'
-import useMainStore from '@/stores/main'
+import { createImportLog } from '@/services/import_logs'
 
 const importTypes = [
   {
@@ -31,7 +31,6 @@ const importTypes = [
 ]
 
 export default function Imports() {
-  const { simulateImport } = useMainStore()
   const [uploading, setUploading] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
 
@@ -44,11 +43,28 @@ export default function Imports() {
         if (prev >= 100) {
           clearInterval(interval)
           setUploading(null)
-          simulateImport(title)
-          toast.success('Importação Concluída', {
-            description: `O ${title} foi processado com sucesso e a base de dados atualizada.`,
-            icon: <CheckCircle2 className="h-5 w-5 text-green-500" />,
+
+          const typeMap: Record<string, 'remessa' | 'pdf_anticipation' | 'retorno'> = {
+            remessa: 'remessa',
+            pdf: 'pdf_anticipation',
+            retorno: 'retorno',
+          }
+
+          createImportLog({
+            file_name: `IMPORT_${new Date().getTime()}.${typeId === 'pdf' ? 'pdf' : 'txt'}`,
+            type: typeMap[typeId] || 'remessa',
+            processed_at: new Date().toISOString(),
           })
+            .then(() => {
+              toast.success('Importação Concluída', {
+                description: `O ${title} foi processado com sucesso e a base de dados atualizada.`,
+                icon: <CheckCircle2 className="h-5 w-5 text-green-500" />,
+              })
+            })
+            .catch((err) => {
+              toast.error('Erro na Importação', { description: err.message })
+            })
+
           return 100
         }
         return prev + 25

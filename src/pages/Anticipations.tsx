@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -8,23 +9,38 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import useMainStore from '@/stores/main'
 import { formatCurrency, formatDate, getStatusBadgeClass } from '@/lib/utils'
 import { AlertTriangle, TrendingUp, ShieldAlert } from 'lucide-react'
+import { useRealtime } from '@/hooks/use-realtime'
+import { getBankCollections, BankCollection } from '@/services/bank_collections'
 
 export default function Anticipations() {
-  const { charges } = useMainStore()
+  const [charges, setCharges] = useState<BankCollection[]>([])
+
+  const loadData = async () => {
+    const c = await getBankCollections()
+    setCharges(c)
+  }
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('bank_collections', loadData)
 
   const anticipations = charges.filter(
-    (c) => c.status === 'Antecipado' || c.status === 'Debitado pelo Banco',
+    (c) => c.status === 'anticipated' || c.status === 'bank_debited',
   )
 
   const totalAnticipated = anticipations
-    .filter((c) => c.status === 'Antecipado')
-    .reduce((acc, c) => acc + c.value, 0)
+    .filter((c) => c.status === 'anticipated')
+    .reduce((acc, c) => acc + c.amount, 0)
   const totalDebt = anticipations
-    .filter((c) => c.status === 'Debitado pelo Banco')
-    .reduce((acc, c) => acc + c.value, 0)
+    .filter((c) => c.status === 'bank_debited')
+    .reduce((acc, c) => acc + c.amount, 0)
+
+  const statusMap: Record<string, string> = {
+    anticipated: 'Antecipado',
+    bank_debited: 'Debitado pelo Banco',
+  }
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -85,7 +101,8 @@ export default function Anticipations() {
             <TableBody>
               {anticipations.length > 0 ? (
                 anticipations.map((charge) => {
-                  const isDebit = charge.status === 'Debitado pelo Banco'
+                  const isDebit = charge.status === 'bank_debited'
+                  const mappedStatus = statusMap[charge.status] || charge.status
                   return (
                     <TableRow
                       key={charge.id}
@@ -98,14 +115,14 @@ export default function Anticipations() {
                           {isDebit && (
                             <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
                           )}
-                          {charge.customer}
+                          {charge.customer_name}
                         </div>
                       </TableCell>
-                      <TableCell>{formatDate(charge.dueDate)}</TableCell>
-                      <TableCell className="font-medium">{formatCurrency(charge.value)}</TableCell>
+                      <TableCell>{formatDate(charge.due_date)}</TableCell>
+                      <TableCell className="font-medium">{formatCurrency(charge.amount)}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={getStatusBadgeClass(charge.status)}>
-                          {charge.status}
+                        <Badge variant="outline" className={getStatusBadgeClass(mappedStatus)}>
+                          {mappedStatus}
                         </Badge>
                       </TableCell>
                     </TableRow>

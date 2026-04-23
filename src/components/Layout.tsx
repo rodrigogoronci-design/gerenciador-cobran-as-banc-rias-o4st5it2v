@@ -1,5 +1,14 @@
 import { Link, useLocation, Outlet } from 'react-router-dom'
-import { LayoutDashboard, UploadCloud, Receipt, TrendingUp, Search, Bell, User } from 'lucide-react'
+import {
+  LayoutDashboard,
+  UploadCloud,
+  Receipt,
+  TrendingUp,
+  Search,
+  Bell,
+  User,
+  LogOut,
+} from 'lucide-react'
 import {
   SidebarProvider,
   Sidebar,
@@ -15,10 +24,17 @@ import {
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { cn } from '@/lib/utils'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { useAuth } from '@/hooks/use-auth'
 
 export function Layout() {
   const location = useLocation()
+  const { user, signOut } = useAuth()
 
   const navItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -75,13 +91,34 @@ export function Layout() {
               <Bell className="h-5 w-5" />
               <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-destructive" />
             </Button>
-            <Avatar className="h-9 w-9 border">
-              <AvatarImage
-                src="https://img.usecurling.com/ppl/thumbnail?gender=male&seed=1"
-                alt="Avatar"
-              />
-              <AvatarFallback>AD</AvatarFallback>
-            </Avatar>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" className="relative h-9 w-9 rounded-full">
+                  <Avatar className="h-9 w-9 border">
+                    <AvatarImage
+                      src={`https://img.usecurling.com/ppl/thumbnail?seed=${user?.id}`}
+                      alt="Avatar"
+                    />
+                    <AvatarFallback>{user?.name?.[0] || 'U'}</AvatarFallback>
+                  </Avatar>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <div className="flex items-center justify-start gap-2 p-2">
+                  <div className="flex flex-col space-y-1 leading-none">
+                    {user?.name && <p className="font-medium">{user.name}</p>}
+                    <p className="w-[200px] truncate text-sm text-muted-foreground">
+                      {user?.email}
+                    </p>
+                  </div>
+                </div>
+                <DropdownMenuItem onClick={signOut} className="text-destructive cursor-pointer">
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Sair
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8 animate-fade-in">

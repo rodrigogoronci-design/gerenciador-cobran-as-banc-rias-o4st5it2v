@@ -1,26 +1,12 @@
+import { useEffect, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
-import {
-  ComposedChart,
-  Bar,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  ResponsiveContainer,
-} from 'recharts'
+import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid } from 'recharts'
 import { AlertTriangle, TrendingUp, DollarSign, Activity, Receipt, UploadCloud } from 'lucide-react'
-import useMainStore from '@/stores/main'
 import { formatCurrency, formatDate } from '@/lib/utils'
-
-const chartData = [
-  { name: 'Jan', enviado: 40000, pago: 24000 },
-  { name: 'Fev', enviado: 30000, pago: 13980 },
-  { name: 'Mar', enviado: 50000, pago: 38000 },
-  { name: 'Abr', enviado: 27800, pago: 20080 },
-  { name: 'Mai', enviado: 48900, pago: 18000 },
-  { name: 'Jun', enviado: 53900, pago: 41000 },
-]
+import { useRealtime } from '@/hooks/use-realtime'
+import { getBankCollections, BankCollection } from '@/services/bank_collections'
+import { getImportLogs, ImportLog } from '@/services/import_logs'
 
 const chartConfig = {
   enviado: { label: 'Enviado', color: 'hsl(var(--primary))' },
@@ -28,17 +14,67 @@ const chartConfig = {
 }
 
 export default function Index() {
-  const { charges, activities } = useMainStore()
+  const [charges, setCharges] = useState<BankCollection[]>([])
+  const [logs, setLogs] = useState<ImportLog[]>([])
+
+  const loadData = async () => {
+    const [c, l] = await Promise.all([getBankCollections(), getImportLogs()])
+    setCharges(c)
+    setLogs(l)
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('bank_collections', loadData)
+  useRealtime('import_logs', loadData)
 
   const totalEmAberto = charges
-    .filter((c) => c.status === 'Enviado' || c.status === 'Atrasado')
-    .reduce((acc, c) => acc + c.value, 0)
+    .filter((c) => c.status === 'pending' || c.status === 'overdue')
+    .reduce((acc, c) => acc + c.amount, 0)
   const totalAntecipado = charges
-    .filter((c) => c.status === 'Antecipado')
-    .reduce((acc, c) => acc + c.value, 0)
-  const debitosBanco = charges.filter((c) => c.status === 'Debitado pelo Banco')
-  const totalDebitado = debitosBanco.reduce((acc, c) => acc + c.value, 0)
+    .filter((c) => c.status === 'anticipated')
+    .reduce((acc, c) => acc + c.amount, 0)
+  const debitosBanco = charges.filter((c) => c.status === 'bank_debited')
+  const totalDebitado = debitosBanco.reduce((acc, c) => acc + c.amount, 0)
   const taxasEJuros = totalAntecipado * 0.035
+
+  const months = [
+    'Jan',
+    'Fev',
+    'Mar',
+    'Abr',
+    'Mai',
+    'Jun',
+    'Jul',
+    'Ago',
+    'Set',
+    'Out',
+    'Nov',
+    'Dez',
+  ]
+  const currentMonth = new Date().getMonth()
+  const chartData = Array.from({ length: 6 }).map((_, i) => {
+    const d = new Date()
+    d.setMonth(currentMonth - 5 + i)
+    return { name: months[d.getMonth()], enviado: 0, pago: 0 }
+  })
+
+  charges.forEach((c) => {
+    const d = new Date(c.created)
+    const m = chartData.find((cd) => cd.name === months[d.getMonth()])
+    if (m) {
+      m.enviado += c.amount
+      if (c.status === 'paid' || c.status === 'anticipated') m.pago += c.amount
+    }
+  })
+
+  const activities = logs.map((l) => ({
+    id: l.id,
+    date: l.processed_at || l.created,
+    description: `Arquivo ${l.file_name} importado.`,
+    type: l.type === 'remessa' ? 'upload' : l.type === 'retorno' ? 'system' : 'alert',
+  }))
 
   return (
     <div className="space-y-8">
@@ -154,6 +190,11 @@ export default function Index() {
                   </div>
                 </div>
               ))}
+              {activities.length === 0 && (
+                <p className="text-sm text-muted-foreground text-center">
+                  Sem atividades recentes.
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>

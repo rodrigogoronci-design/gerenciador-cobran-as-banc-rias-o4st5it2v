@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   Table,
@@ -24,24 +24,127 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Search, SlidersHorizontal, Eye, ExternalLink } from 'lucide-react'
-import useMainStore, { Charge } from '@/stores/main'
+import { Label } from '@/components/ui/label'
+import { Search, SlidersHorizontal, Eye, ExternalLink, Plus, Pencil, Trash2 } from 'lucide-react'
 import { formatCurrency, formatDate, getStatusBadgeClass } from '@/lib/utils'
+import { useRealtime } from '@/hooks/use-realtime'
+import {
+  getBankCollections,
+  createBankCollection,
+  updateBankCollection,
+  deleteBankCollection,
+  BankCollection,
+} from '@/services/bank_collections'
+import { toast } from 'sonner'
 
 export default function Charges() {
-  const { charges } = useMainStore()
+  const [charges, setCharges] = useState<BankCollection[]>([])
+
+  const loadData = async () => {
+    const c = await getBankCollections()
+    setCharges(c)
+  }
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('bank_collections', loadData)
+
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('Todos')
-  const [selectedCharge, setSelectedCharge] = useState<Charge | null>(null)
+  const [selectedCharge, setSelectedCharge] = useState<BankCollection | null>(null)
+
+  const [isFormOpen, setIsFormOpen] = useState(false)
+  const [formData, setFormData] = useState<Partial<BankCollection>>({})
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({})
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
+
+  const statusMap: Record<string, string> = {
+    pending: 'Enviado',
+    paid: 'Pago',
+    overdue: 'Atrasado',
+    anticipated: 'Antecipado',
+    bank_debited: 'Debitado pelo Banco',
+  }
 
   const filteredCharges = charges.filter((charge) => {
     const matchesSearch =
-      charge.customer.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      charge.documentId.toLowerCase().includes(searchTerm.toLowerCase())
-    const matchesStatus = statusFilter === 'Todos' || charge.status === statusFilter
+      charge.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      charge.document_number.toLowerCase().includes(searchTerm.toLowerCase())
+    const mappedStatus = statusMap[charge.status] || charge.status
+    const matchesStatus = statusFilter === 'Todos' || mappedStatus === statusFilter
     return matchesSearch && matchesStatus
   })
+
+  const openAddForm = () => {
+    setFormData({ status: 'pending', amount: 0, due_date: new Date().toISOString().split('T')[0] })
+    setFormErrors({})
+    setIsFormOpen(true)
+  }
+
+  const openEditForm = (c: BankCollection, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setFormData({ ...c, due_date: new Date(c.due_date).toISOString().split('T')[0] })
+    setFormErrors({})
+    setIsFormOpen(true)
+  }
+
+  const handleSave = async () => {
+    const errors: Record<string, string> = {}
+    if (!formData.customer_name?.trim()) errors.customer_name = 'Nome é obrigatório.'
+    if (!formData.document_number?.trim()) errors.document_number = 'Documento é obrigatório.'
+    if (!formData.amount || formData.amount <= 0) errors.amount = 'Valor deve ser positivo.'
+    if (!formData.due_date) errors.due_date = 'Data de vencimento é obrigatória.'
+
+    if (Object.keys(errors).length > 0) {
+      setFormErrors(errors)
+      return
+    }
+
+    try {
+      if (formData.id) {
+        await updateBankCollection(formData.id, formData)
+        toast.success('Cobrança atualizada com sucesso.')
+      } else {
+        await createBankCollection(formData)
+        toast.success('Cobrança criada com sucesso.')
+      }
+      setIsFormOpen(false)
+      loadData()
+    } catch (err: any) {
+      toast.error('Erro ao salvar', { description: err.message })
+    }
+  }
+
+  const handleDelete = async () => {
+    if (deleteConfirm) {
+      try {
+        await deleteBankCollection(deleteConfirm)
+        toast.success('Cobrança excluída.')
+        setDeleteConfirm(null)
+        loadData()
+      } catch (err: any) {
+        toast.error('Erro ao excluir', { description: err.message })
+      }
+    }
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
@@ -52,6 +155,10 @@ export default function Charges() {
             Consulte e filtre todas as cobranças registradas.
           </p>
         </div>
+        <Button onClick={openAddForm}>
+          <Plus className="h-4 w-4 mr-2" />
+          Nova Cobrança
+        </Button>
       </div>
 
       <Card className="shadow-subtle">
@@ -96,25 +203,45 @@ export default function Charges() {
             </TableHeader>
             <TableBody>
               {filteredCharges.length > 0 ? (
-                filteredCharges.map((charge) => (
-                  <TableRow key={charge.id} className="hover:bg-muted/30 transition-colors">
-                    <TableCell className="font-medium pl-6">{charge.customer}</TableCell>
-                    <TableCell className="font-mono text-xs">{charge.documentId}</TableCell>
-                    <TableCell>{formatDate(charge.dueDate)}</TableCell>
-                    <TableCell className="font-medium">{formatCurrency(charge.value)}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className={getStatusBadgeClass(charge.status)}>
-                        {charge.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right pr-6">
-                      <Button variant="ghost" size="sm" onClick={() => setSelectedCharge(charge)}>
-                        <Eye className="h-4 w-4 mr-2" />
-                        Detalhes
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
+                filteredCharges.map((charge) => {
+                  const mappedStatus = statusMap[charge.status] || charge.status
+                  return (
+                    <TableRow key={charge.id} className="hover:bg-muted/30 transition-colors">
+                      <TableCell className="font-medium pl-6">{charge.customer_name}</TableCell>
+                      <TableCell className="font-mono text-xs">{charge.document_number}</TableCell>
+                      <TableCell>{formatDate(charge.due_date)}</TableCell>
+                      <TableCell className="font-medium">{formatCurrency(charge.amount)}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={getStatusBadgeClass(mappedStatus)}>
+                          {mappedStatus}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right pr-6 space-x-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={(e) => openEditForm(charge, e)}
+                        >
+                          <Pencil className="h-4 w-4 text-muted-foreground" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeleteConfirm(charge.id)
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setSelectedCharge(charge)}>
+                          <Eye className="h-4 w-4 mr-2" />
+                          Detalhes
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
               ) : (
                 <TableRow>
                   <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
@@ -132,9 +259,9 @@ export default function Charges() {
           {selectedCharge && (
             <>
               <SheetHeader className="pb-6 border-b mb-6">
-                <SheetTitle className="text-2xl">{selectedCharge.customer}</SheetTitle>
+                <SheetTitle className="text-2xl">{selectedCharge.customer_name}</SheetTitle>
                 <SheetDescription className="text-base mt-2">
-                  Detalhes da cobrança e histórico bancário.
+                  Detalhes da cobrança e histórico.
                 </SheetDescription>
               </SheetHeader>
 
@@ -142,26 +269,26 @@ export default function Charges() {
                 <div className="grid grid-cols-2 gap-4 bg-muted/30 p-4 rounded-lg">
                   <div>
                     <p className="text-sm text-muted-foreground">Valor da Cobrança</p>
-                    <p className="text-xl font-bold">{formatCurrency(selectedCharge.value)}</p>
+                    <p className="text-xl font-bold">{formatCurrency(selectedCharge.amount)}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Status Atual</p>
                     <Badge
                       variant="outline"
-                      className={`mt-1 ${getStatusBadgeClass(selectedCharge.status)}`}
+                      className={`mt-1 ${getStatusBadgeClass(statusMap[selectedCharge.status] || selectedCharge.status)}`}
                     >
-                      {selectedCharge.status}
+                      {statusMap[selectedCharge.status] || selectedCharge.status}
                     </Badge>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Documento (NF)</p>
                     <p className="font-mono text-sm font-medium mt-1">
-                      {selectedCharge.documentId}
+                      {selectedCharge.document_number}
                     </p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Data de Vencimento</p>
-                    <p className="font-medium mt-1">{formatDate(selectedCharge.dueDate)}</p>
+                    <p className="font-medium mt-1">{formatDate(selectedCharge.due_date)}</p>
                   </div>
                 </div>
 
@@ -170,15 +297,13 @@ export default function Charges() {
                     Histórico de Eventos
                   </h3>
                   <div className="relative pl-4 border-l-2 border-muted space-y-6">
-                    {selectedCharge.history.map((event, i) => (
-                      <div key={i} className="relative">
-                        <div className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-primary border-2 border-background" />
-                        <p className="text-sm font-medium">{event.action}</p>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {formatDate(event.date)}
-                        </p>
-                      </div>
-                    ))}
+                    <div className="relative">
+                      <div className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-primary border-2 border-background" />
+                      <p className="text-sm font-medium">Registro criado no sistema</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {formatDate(selectedCharge.created)}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
@@ -193,6 +318,99 @@ export default function Charges() {
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>{formData.id ? 'Editar Cobrança' : 'Nova Cobrança'}</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="space-y-2">
+              <Label>Nome do Cliente</Label>
+              <Input
+                value={formData.customer_name || ''}
+                onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
+              />
+              {formErrors.customer_name && (
+                <p className="text-sm text-destructive">{formErrors.customer_name}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Documento (NF)</Label>
+              <Input
+                value={formData.document_number || ''}
+                onChange={(e) => setFormData({ ...formData, document_number: e.target.value })}
+              />
+              {formErrors.document_number && (
+                <p className="text-sm text-destructive">{formErrors.document_number}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Valor (R$)</Label>
+              <Input
+                type="number"
+                step="0.01"
+                value={formData.amount || ''}
+                onChange={(e) => setFormData({ ...formData, amount: parseFloat(e.target.value) })}
+              />
+              {formErrors.amount && <p className="text-sm text-destructive">{formErrors.amount}</p>}
+            </div>
+            <div className="space-y-2">
+              <Label>Vencimento</Label>
+              <Input
+                type="date"
+                value={formData.due_date || ''}
+                onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
+              />
+              {formErrors.due_date && (
+                <p className="text-sm text-destructive">{formErrors.due_date}</p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select
+                value={formData.status}
+                onValueChange={(val: any) => setFormData({ ...formData, status: val })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione o status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pending">Enviado</SelectItem>
+                  <SelectItem value="paid">Pago</SelectItem>
+                  <SelectItem value="overdue">Atrasado</SelectItem>
+                  <SelectItem value="anticipated">Antecipado</SelectItem>
+                  <SelectItem value="bank_debited">Debitado pelo Banco</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={handleSave}>Salvar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deleteConfirm} onOpenChange={(open) => !open && setDeleteConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Você tem certeza?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Essa ação não pode ser desfeita. A cobrança será removida permanentemente da base de
+              dados.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              className="bg-destructive hover:bg-destructive/90"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
