@@ -13,3 +13,4 @@ export const getImportLogs = () =>
   pb.collection('import_logs').getFullList<ImportLog>({ sort: '-created' })
 export const createImportLog = (data: Partial<ImportLog>) =>
   pb.collection('import_logs').create<ImportLog>(data)
+export const deleteImportLog = (id: string) => pb.collection('import_logs').delete(id)

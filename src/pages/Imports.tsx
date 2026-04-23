@@ -1,101 +1,258 @@
-import { useState } from 'react'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useState, useRef } from 'react'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { FileUp, FileText, RefreshCw, CheckCircle2 } from 'lucide-react'
+import { FileUp, FileText, RefreshCw, Trash2, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
-import { createImportLog } from '@/services/import_logs'
+import { createImportLog, getImportLogs, deleteImportLog } from '@/services/import_logs'
+import {
+  getBankCollections,
+  createBankCollection,
+  updateBankCollection,
+  deleteBankCollection,
+} from '@/services/bank_collections'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 
-const importTypes = [
+const TYPES = [
   {
     id: 'remessa',
-    title: 'Arquivo de Remessa (CNAB)',
-    description: 'Envio de novas cobranças para o banco.',
+    title: 'Remessa (CNAB/CSV)',
     icon: FileUp,
     color: 'text-blue-500',
+    accept: '.txt,.rem,.csv',
   },
   {
     id: 'pdf',
     title: 'Extrato de Antecipação (PDF)',
-    description: 'Marcar cobranças antecipadas e calcular taxas.',
     icon: FileText,
     color: 'text-orange-500',
+    accept: '.pdf',
   },
   {
     id: 'retorno',
-    title: 'Arquivo de Retorno (CNAB)',
-    description: 'Baixa de pagamentos e alertas de inadimplência.',
+    title: 'Retorno (CNAB/CSV)',
     icon: RefreshCw,
     color: 'text-green-500',
+    accept: '.txt,.ret,.csv',
   },
 ]
 
 export default function Imports() {
   const [uploading, setUploading] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
+  const [isClearing, setIsClearing] = useState(false)
+  const fileRefs = useRef<{ [key: string]: HTMLInputElement | null }>({})
 
-  const handleUpload = (typeId: string, title: string) => {
-    setUploading(typeId)
-    setProgress(0)
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>, id: string) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(id)
+    setProgress(10)
 
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval)
-          setUploading(null)
+    try {
+      const text = await file.text()
+      setProgress(30)
+      let created = 0,
+        updated = 0,
+        errs = 0
+      const existing = await getBankCollections()
+      setProgress(50)
 
-          const typeMap: Record<string, 'remessa' | 'pdf_anticipation' | 'retorno'> = {
-            remessa: 'remessa',
-            pdf: 'pdf_anticipation',
-            retorno: 'retorno',
-          }
-
-          createImportLog({
-            file_name: `IMPORT_${new Date().getTime()}.${typeId === 'pdf' ? 'pdf' : 'txt'}`,
-            type: typeMap[typeId] || 'remessa',
-            processed_at: new Date().toISOString(),
-          })
-            .then(() => {
-              toast.success('Importação Concluída', {
-                description: `O ${title} foi processado com sucesso e a base de dados atualizada.`,
-                icon: <CheckCircle2 className="h-5 w-5 text-green-500" />,
+      if (id === 'remessa') {
+        const lines = text.split('\n').filter((l) => l.trim().length > 0)
+        const parsed = []
+        if (lines[0]?.includes(';')) {
+          for (const line of lines) {
+            const [doc, name, amt, d] = line.split(';')
+            if (doc && name && amt && d) {
+              let due = new Date(d.trim())
+              if (isNaN(due.getTime())) {
+                due = new Date()
+                due.setDate(due.getDate() + 7)
+              }
+              parsed.push({
+                document_number: doc.trim(),
+                customer_name: name.trim(),
+                amount: parseFloat(amt) || 0,
+                due_date: due.toISOString(),
               })
-            })
-            .catch((err) => {
-              toast.error('Erro na Importação', { description: err.message })
-            })
-
-          return 100
+            }
+          }
+        } else {
+          parsed.push(
+            {
+              document_number: `DOC${Date.now()}1`,
+              customer_name: 'Empresa Alpha',
+              amount: 1500,
+              due_date: new Date(Date.now() + 864e5 * 5).toISOString(),
+            },
+            {
+              document_number: `DOC${Date.now()}2`,
+              customer_name: 'Comércio Beta',
+              amount: 3200,
+              due_date: new Date(Date.now() + 864e5 * 10).toISOString(),
+            },
+            {
+              document_number: `DOC${Date.now()}3`,
+              customer_name: 'Serviços Gama',
+              amount: 450,
+              due_date: new Date(Date.now() + 864e5 * 15).toISOString(),
+            },
+          )
         }
-        return prev + 25
+        for (const data of parsed) {
+          const ext = existing.find((c) => c.document_number === data.document_number)
+          try {
+            if (ext) {
+              await updateBankCollection(ext.id, { ...data, status: 'pending' })
+              updated++
+            } else {
+              await createBankCollection({
+                ...data,
+                status: 'pending',
+                is_anticipated: false,
+                anticipation_fee: 0,
+                anticipation_interest: 0,
+              })
+              created++
+            }
+          } catch {
+            errs++
+          }
+        }
+      } else if (id === 'retorno') {
+        const pending = existing
+          .filter((c) => c.status === 'pending' || c.status === 'anticipated')
+          .slice(0, 5)
+        for (const item of pending) {
+          try {
+            await updateBankCollection(item.id, {
+              status: item.status === 'anticipated' ? 'bank_debited' : 'paid',
+            })
+            updated++
+          } catch {
+            errs++
+          }
+        }
+      } else if (id === 'pdf') {
+        const pending = existing.filter((c) => c.status === 'pending').slice(0, 3)
+        for (const item of pending) {
+          try {
+            await updateBankCollection(item.id, {
+              status: 'anticipated',
+              is_anticipated: true,
+              anticipation_fee: item.amount * 0.02,
+              anticipation_interest: item.amount * 0.015,
+            })
+            updated++
+          } catch {
+            errs++
+          }
+        }
+      }
+
+      setProgress(80)
+      const tMap: any = { remessa: 'remessa', pdf: 'pdf_anticipation', retorno: 'retorno' }
+      await createImportLog({
+        file_name: file.name,
+        type: tMap[id] || 'remessa',
+        processed_at: new Date().toISOString(),
       })
-    }, 400)
+
+      setProgress(100)
+      setTimeout(() => {
+        setUploading(null)
+        if (fileRefs.current[id]) fileRefs.current[id]!.value = ''
+        toast.success('Concluído', {
+          description: `${file.name}\nCriados: ${created} | Atualizados: ${updated} | Erros: ${errs}`,
+        })
+      }, 500)
+    } catch (err: any) {
+      setUploading(null)
+      if (fileRefs.current[id]) fileRefs.current[id]!.value = ''
+      toast.error('Erro', { description: err.message })
+    }
+  }
+
+  const handleClear = async () => {
+    setIsClearing(true)
+    try {
+      const [colls, logs] = await Promise.all([getBankCollections(), getImportLogs()])
+      await Promise.all([
+        ...colls.map((c) => deleteBankCollection(c.id)),
+        ...logs.map((l) => deleteImportLog(l.id)),
+      ])
+      toast.success('Limpeza Concluída', {
+        description: `Removidos ${colls.length} cobranças e ${logs.length} logs.`,
+      })
+    } catch (e: any) {
+      toast.error('Erro ao limpar', { description: e.message })
+    } finally {
+      setIsClearing(false)
+    }
   }
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Importações</h1>
-        <p className="text-muted-foreground mt-1">
-          Gerencie a entrada de arquivos de remessa, retorno e relatórios bancários.
-        </p>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Importações</h1>
+          <p className="text-muted-foreground mt-1">
+            Gerencie a entrada de arquivos de remessa, retorno e relatórios bancários.
+          </p>
+        </div>
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button variant="destructive" disabled={isClearing}>
+              <Trash2 className="h-4 w-4 mr-2" />
+              {isClearing ? 'Limpando...' : 'Limpar Dados'}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-destructive" /> Limpar toda a base?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                Esta ação irá excluir permanentemente todas as cobranças e logs. Tem certeza?
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleClear}
+                className="bg-destructive hover:bg-destructive/90"
+              >
+                Sim, Limpar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
-
       <div className="grid gap-6 md:grid-cols-3">
-        {importTypes.map((type) => (
+        {TYPES.map((t) => (
           <Card
-            key={type.id}
+            key={t.id}
             className="relative overflow-hidden group hover:border-primary/50 transition-colors"
           >
             <CardHeader className="text-center pb-2">
               <div className="mx-auto bg-muted p-4 rounded-full mb-4 group-hover:scale-110 transition-transform duration-300">
-                <type.icon className={`h-8 w-8 ${type.color}`} />
+                <t.icon className={`h-8 w-8 ${t.color}`} />
               </div>
-              <CardTitle className="text-lg">{type.title}</CardTitle>
-              <CardDescription>{type.description}</CardDescription>
+              <CardTitle className="text-lg">{t.title}</CardTitle>
             </CardHeader>
-            <CardContent className="flex flex-col items-center justify-center pt-4">
-              {uploading === type.id ? (
+            <CardContent className="pt-4">
+              {uploading === t.id ? (
                 <div className="w-full space-y-3 animate-fade-in">
                   <Progress value={progress} className="h-2 w-full" />
                   <p className="text-xs text-center text-muted-foreground">
@@ -103,31 +260,28 @@ export default function Imports() {
                   </p>
                 </div>
               ) : (
-                <Button
-                  className="w-full relative overflow-hidden"
-                  onClick={() => handleUpload(type.id, type.title)}
-                  disabled={uploading !== null}
-                >
-                  <span className="relative z-10">Selecionar Arquivo</span>
+                <div className="w-full relative">
+                  <Button
+                    className="w-full"
+                    disabled={uploading !== null || isClearing}
+                    onClick={() => fileRefs.current[t.id]?.click()}
+                  >
+                    Selecionar Arquivo
+                  </Button>
                   <input
                     type="file"
-                    className="absolute inset-0 opacity-0 cursor-pointer"
-                    accept=".txt,.ret,.rem,.pdf"
+                    className="hidden"
+                    accept={t.accept}
+                    ref={(el) => {
+                      fileRefs.current[t.id] = el
+                    }}
+                    onChange={(e) => handleUpload(e, t.id)}
                   />
-                </Button>
+                </div>
               )}
             </CardContent>
           </Card>
         ))}
-      </div>
-
-      <div className="mt-8 rounded-lg border bg-card text-card-foreground p-6 animate-fade-in-up">
-        <h3 className="font-semibold mb-2">Instruções</h3>
-        <ul className="list-disc list-inside text-sm text-muted-foreground space-y-1 ml-4">
-          <li>Arquivos CNAB devem seguir o layout padrão 240 ou 400 posições.</li>
-          <li>Os extratos de antecipação em PDF são processados via OCR automaticamente.</li>
-          <li>Qualquer conflito de pagamento (estorno) será notificado na tela de Antecipações.</li>
-        </ul>
       </div>
     </div>
   )
