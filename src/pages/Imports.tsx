@@ -4,13 +4,13 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { FileUp, FileText, RefreshCw, Trash2, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
-import { createImportLog, getImportLogs, deleteImportLog } from '@/services/import_logs'
+import { createImportLog, getImportLogs } from '@/services/import_logs'
 import {
   getBankCollections,
   createBankCollection,
   updateBankCollection,
-  deleteBankCollection,
 } from '@/services/bank_collections'
+import { resetSystem } from '@/services/system'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -221,13 +221,9 @@ export default function Imports() {
   const handleClear = async () => {
     setIsClearing(true)
     try {
-      const [colls, logs] = await Promise.all([getBankCollections(), getImportLogs()])
-      await Promise.all([
-        ...colls.map((c) => deleteBankCollection(c.id)),
-        ...logs.map((l) => deleteImportLog(l.id)),
-      ])
+      await resetSystem()
       toast.success('Limpeza Concluída', {
-        description: `Removidos ${colls.length} cobranças e ${logs.length} logs.`,
+        description: 'Todos os dados operacionais foram removidos com sucesso.',
       })
     } catch (e: any) {
       toast.error('Erro ao limpar', { description: e.message })
@@ -258,7 +254,8 @@ export default function Imports() {
                 <AlertTriangle className="h-5 w-5 text-destructive" /> Limpar toda a base?
               </AlertDialogTitle>
               <AlertDialogDescription>
-                Esta ação irá excluir permanentemente todas as cobranças e logs. Tem certeza?
+                Esta ação irá excluir permanentemente todas as cobranças e logs. Esta ação é
+                irreversível. Tem certeza?
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
