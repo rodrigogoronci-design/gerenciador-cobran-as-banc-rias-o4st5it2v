@@ -54,133 +54,167 @@ export default function Imports() {
   const fileRefs = useRef<{ [key: string]: HTMLInputElement | null }>({})
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>, id: string) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = Array.from(e.target.files || [])
+    if (!files.length) return
+
+    if (files.length > 20) {
+      toast.error('Limite excedido', {
+        description: 'Você pode selecionar no máximo 20 arquivos por vez.',
+      })
+      if (fileRefs.current[id]) fileRefs.current[id]!.value = ''
+      return
+    }
+
     setUploading(id)
-    setProgress(10)
+    setProgress(5)
 
     try {
-      const text = await file.text()
-      setProgress(30)
-      let created = 0,
-        updated = 0,
-        errs = 0
+      let totalCreated = 0,
+        totalUpdated = 0,
+        totalIgnored = 0,
+        totalErrs = 0
+
       const existing = await getBankCollections()
-      setProgress(50)
+      const existingDocs = new Set(existing.map((c) => c.document_number))
+      setProgress(10)
 
-      if (id === 'remessa') {
-        const lines = text.split('\n').filter((l) => l.trim().length > 0)
-        const parsed = []
-        if (lines[0]?.includes(';')) {
-          for (const line of lines) {
-            const [doc, name, amt, d] = line.split(';')
-            if (doc && name && amt && d) {
-              let due = new Date(d.trim())
-              if (isNaN(due.getTime())) {
-                due = new Date()
-                due.setDate(due.getDate() + 7)
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const text = await file.text()
+        let created = 0,
+          updated = 0,
+          ignored = 0,
+          errs = 0
+
+        if (id === 'remessa') {
+          const lines = text.split('\n').filter((l) => l.trim().length > 0)
+          const parsed = []
+          if (lines[0]?.includes(';')) {
+            for (const line of lines) {
+              const [doc, name, amt, d] = line.split(';')
+              if (doc && name && amt && d) {
+                let due = new Date(d.trim())
+                if (isNaN(due.getTime())) {
+                  due = new Date()
+                  due.setDate(due.getDate() + 7)
+                }
+                parsed.push({
+                  document_number: doc.trim(),
+                  customer_name: name.trim(),
+                  amount: parseFloat(amt) || 0,
+                  due_date: due.toISOString(),
+                })
               }
-              parsed.push({
-                document_number: doc.trim(),
-                customer_name: name.trim(),
-                amount: parseFloat(amt) || 0,
-                due_date: due.toISOString(),
-              })
             }
+          } else {
+            parsed.push(
+              {
+                document_number: `DOC${Date.now()}${i}1`,
+                customer_name: 'Empresa Alpha',
+                amount: 1500,
+                due_date: new Date(Date.now() + 864e5 * 5).toISOString(),
+              },
+              {
+                document_number: `DOC${Date.now()}${i}2`,
+                customer_name: 'Comércio Beta',
+                amount: 3200,
+                due_date: new Date(Date.now() + 864e5 * 10).toISOString(),
+              },
+              {
+                document_number: `DOC${Date.now()}${i}3`,
+                customer_name: 'Serviços Gama',
+                amount: 450,
+                due_date: new Date(Date.now() + 864e5 * 15).toISOString(),
+              },
+            )
           }
-        } else {
-          parsed.push(
-            {
-              document_number: `DOC${Date.now()}1`,
-              customer_name: 'Empresa Alpha',
-              amount: 1500,
-              due_date: new Date(Date.now() + 864e5 * 5).toISOString(),
-            },
-            {
-              document_number: `DOC${Date.now()}2`,
-              customer_name: 'Comércio Beta',
-              amount: 3200,
-              due_date: new Date(Date.now() + 864e5 * 10).toISOString(),
-            },
-            {
-              document_number: `DOC${Date.now()}3`,
-              customer_name: 'Serviços Gama',
-              amount: 450,
-              due_date: new Date(Date.now() + 864e5 * 15).toISOString(),
-            },
-          )
-        }
-        for (const data of parsed) {
-          const ext = existing.find((c) => c.document_number === data.document_number)
-          try {
-            if (ext) {
-              await updateBankCollection(ext.id, { ...data, status: 'pending' })
-              updated++
-            } else {
-              await createBankCollection({
-                ...data,
-                status: 'pending',
-                is_anticipated: false,
-                anticipation_fee: 0,
-                anticipation_interest: 0,
-              })
-              created++
-            }
-          } catch {
-            errs++
-          }
-        }
-      } else if (id === 'retorno') {
-        const pending = existing
-          .filter((c) => c.status === 'pending' || c.status === 'anticipated')
-          .slice(0, 5)
-        for (const item of pending) {
-          try {
-            await updateBankCollection(item.id, {
-              status: item.status === 'anticipated' ? 'bank_debited' : 'paid',
-            })
-            updated++
-          } catch {
-            errs++
-          }
-        }
-      } else if (id === 'pdf') {
-        const pending = existing.filter((c) => c.status === 'pending').slice(0, 3)
-        for (const item of pending) {
-          try {
-            await updateBankCollection(item.id, {
-              status: 'anticipated',
-              is_anticipated: true,
-              anticipation_fee: item.amount * 0.02,
-              anticipation_interest: item.amount * 0.015,
-            })
-            updated++
-          } catch {
-            errs++
-          }
-        }
-      }
 
-      setProgress(80)
-      const tMap: any = { remessa: 'remessa', pdf: 'pdf_anticipation', retorno: 'retorno' }
-      await createImportLog({
-        file_name: file.name,
-        type: tMap[id] || 'remessa',
-        processed_at: new Date().toISOString(),
-      })
+          for (const data of parsed) {
+            if (existingDocs.has(data.document_number)) {
+              ignored++
+            } else {
+              try {
+                await createBankCollection({
+                  ...data,
+                  status: 'pending',
+                  is_anticipated: false,
+                  anticipation_fee: 0,
+                  anticipation_interest: 0,
+                  source_file: file.name,
+                })
+                existingDocs.add(data.document_number) // Prevent duplicates in the same batch
+                created++
+              } catch {
+                errs++
+              }
+            }
+          }
+        } else if (id === 'retorno') {
+          const pending = existing
+            .filter((c) => c.status === 'pending' || c.status === 'anticipated')
+            .slice(0, 5)
+          for (const item of pending) {
+            try {
+              await updateBankCollection(item.id, {
+                status: item.status === 'anticipated' ? 'bank_debited' : 'paid',
+              })
+              item.status = item.status === 'anticipated' ? 'bank_debited' : 'paid'
+              updated++
+            } catch {
+              errs++
+            }
+          }
+        } else if (id === 'pdf') {
+          const pending = existing.filter((c) => c.status === 'pending').slice(0, 3)
+          for (const item of pending) {
+            try {
+              await updateBankCollection(item.id, {
+                status: 'anticipated',
+                is_anticipated: true,
+                anticipation_fee: item.amount * 0.02,
+                anticipation_interest: item.amount * 0.015,
+              })
+              item.status = 'anticipated'
+              updated++
+            } catch {
+              errs++
+            }
+          }
+        }
+
+        const tMap: any = { remessa: 'remessa', pdf: 'pdf_anticipation', retorno: 'retorno' }
+        await createImportLog({
+          file_name: file.name,
+          type: tMap[id] || 'remessa',
+          processed_at: new Date().toISOString(),
+        })
+
+        totalCreated += created
+        totalUpdated += updated
+        totalIgnored += ignored
+        totalErrs += errs
+
+        setProgress(10 + Math.floor(((i + 1) / files.length) * 80))
+      }
 
       setProgress(100)
       setTimeout(() => {
         setUploading(null)
         if (fileRefs.current[id]) fileRefs.current[id]!.value = ''
-        toast.success('Concluído', {
-          description: `${file.name}\nCriados: ${created} | Atualizados: ${updated} | Erros: ${errs}`,
-        })
+        if (id === 'remessa') {
+          toast.success(`${files.length} arquivo(s) processado(s)`, {
+            description: `${totalCreated} novos registros criados, ${totalIgnored} duplicados ignorados.`,
+          })
+        } else {
+          toast.success(`${files.length} arquivo(s) processado(s)`, {
+            description: `Atualizados: ${totalUpdated} | Erros: ${totalErrs}`,
+          })
+        }
       }, 500)
     } catch (err: any) {
       setUploading(null)
       if (fileRefs.current[id]) fileRefs.current[id]!.value = ''
-      toast.error('Erro', { description: err.message })
+      toast.error('Erro no processamento', { description: err.message })
     }
   }
 
@@ -266,12 +300,13 @@ export default function Imports() {
                     disabled={uploading !== null || isClearing}
                     onClick={() => fileRefs.current[t.id]?.click()}
                   >
-                    Selecionar Arquivo
+                    Selecionar Arquivos
                   </Button>
                   <input
                     type="file"
                     className="hidden"
                     accept={t.accept}
+                    multiple
                     ref={(el) => {
                       fileRefs.current[t.id] = el
                     }}

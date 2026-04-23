@@ -10,6 +10,7 @@ export interface BankCollection {
   is_anticipated: boolean
   anticipation_fee: number
   anticipation_interest: number
+  source_file?: string
   created: string
   updated: string
 }
